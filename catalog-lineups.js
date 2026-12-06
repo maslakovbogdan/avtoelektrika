@@ -1,6 +1,7 @@
 /* Each group names the manufacturer's source for the hardware and its role. */
 (() => {
   function add(industry, brand, source, url, models) {
+    if (!window.industryCatalog[industry]) return;
     for (const model of models) {
       window.industryCatalog[industry].push({
         brand, source, url, finland: ["Epec", "Metso", "TANA"].includes(brand), ...model

@@ -1,10 +1,8 @@
-// Menu transition: the screen fills with flickering symbols, the page jumps
-// to the section underneath, then opens up again through growing holes.
 (() => {
   const CHARS = "0123456789ABCDEF!@#$%&*()[]{}<>/\\;:?=+~.|";
-  const SHADES = ["#ffffff", "#c3cbd6", "#8794a8", "#4e5d78"];
+  const SHADES = ["#ffffff", "#cccccc", "#999999", "#666666"];
   const SHADE_WEIGHTS = [0.35, 0.3, 0.2, 0.15];
-  const BACKGROUND = "#142139";
+  const BACKGROUND = "#161616";
   const FONT_FAMILY = 'Consolas, "SF Mono", Menlo, "Roboto Mono", monospace';
   const FONT_SIZE = 14;
   const CELL_W = 12;
@@ -29,8 +27,7 @@
     return SHADE_WEIGHTS.length - 1;
   }
 
-  // Every symbol in every shade, drawn once on its own background,
-  // so a cell is painted with a single drawImage.
+  // bukvy dlya perehoda
   function glyphAtlas(cw, ch, fontSize) {
     const atlas = document.createElement("canvas");
     atlas.width = CHARS.length * cw;
@@ -50,7 +47,6 @@
     return atlas;
   }
 
-  // Smooth random field, so spots grow as blobs rather than circles.
   function noiseField(cols, rows, scale) {
     const gw = Math.ceil(cols / scale) + 2;
     const gh = Math.ceil(rows / scale) + 2;
@@ -68,8 +64,7 @@
     };
   }
 
-  // When each cell flips, from 0 to 1. Spots grow from a few random points;
-  // the noise makes ragged edges and the jitter leaves single stray cells.
+  // govno2
   function flipOrder(cols, rows, spots) {
     const seeds = Array.from({ length: spots }, () => [Math.random() * cols, Math.random() * rows]);
     const coarse = noiseField(cols, rows, 9);
@@ -86,7 +81,6 @@
           distance / diagonal + coarse(x, y) * 0.35 + fine(x, y) * 0.12 + Math.random() * 0.04;
       }
     }
-    // Ranks instead of raw scores keep the covered area growing evenly.
     const order = Array.from(score.keys()).sort((a, b) => score[a] - score[b]);
     const rank = new Float32Array(score.length);
     order.forEach((cell, i) => {
@@ -95,16 +89,21 @@
     return rank;
   }
 
-  function jumpTo(target) {
-    history.pushState(null, "", `#${target.id}`);
+  function prepareTarget(target) {
+    document.dispatchEvent(new CustomEvent("fintec:before-anchor", {
+      detail: { id: target.id },
+    }));
+  }
+
+  function jumpTo(target, hash) {
+    prepareTarget(target);
+    if (location.hash !== hash) history.pushState(null, "", hash);
     target.scrollIntoView({ behavior: "instant" });
-    // Keyboard users continue from the section, as with a normal anchor.
-    target.setAttribute("tabindex", "-1");
+    if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
     target.focus({ preventScroll: true });
   }
 
-  function play(target) {
-    running = true;
+  function play(target, hash) {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const cw = Math.round(CELL_W * dpr);
     const ch = Math.round(CELL_H * dpr);
@@ -113,9 +112,14 @@
     canvas.setAttribute("aria-hidden", "true");
     canvas.width = Math.round(document.documentElement.clientWidth * dpr);
     canvas.height = Math.round(document.documentElement.clientHeight * dpr);
-    document.body.append(canvas);
-
     const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      jumpTo(target, hash);
+      return;
+    }
+
+    running = true;
+    document.body.append(canvas);
     const atlas = glyphAtlas(cw, ch, Math.round(FONT_SIZE * dpr));
     const cols = Math.ceil(canvas.width / cw);
     const rows = Math.ceil(canvas.height / ch);
@@ -155,7 +159,7 @@
 
       if (!jumped && !covering) {
         jumped = true;
-        jumpTo(target);
+        jumpTo(target, hash);
       }
 
       if (t < COVER_MS + HOLD_MS + REVEAL_MS) {
@@ -171,11 +175,17 @@
 
   document.querySelectorAll('.top__nav a[href^="#"]').forEach((link) => {
     link.addEventListener("click", (event) => {
-      const target = document.getElementById(link.hash.slice(1));
-      if (!target || reduceMotion.matches) return;
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const { hash } = link;
+      const target = document.getElementById(hash.slice(1));
+      if (!target || event.defaultPrevented) return;
+      if (reduceMotion.matches) {
+        prepareTarget(target);
+        return;
+      }
+
       event.preventDefault();
-      if (!running) play(target);
+      if (!running) play(target, hash);
     });
   });
 })();

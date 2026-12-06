@@ -1,5 +1,3 @@
-// The request form is sent to send.php, which forwards it with the photos
-// to the master's Telegram through a bot (see docs/plan.md).
 const MAX_PHOTOS = 10;
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 const PHOTO_TYPES = ["image/png", "image/jpeg"];
@@ -28,10 +26,14 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   const form = document.getElementById("zayavka");
+  const formEndpoint = location.origin === "https://maslakovbogdan.github.io"
+    ? "https://48.102.244.127/fintec/send.php"
+    : form.action;
   const submit = document.getElementById("f-submit");
   const submitLabel = submit.querySelector("span");
   const submitTick = submit.querySelector("svg");
   const submitError = document.getElementById("f-submit-err");
+  const submitPhotosError = document.getElementById("f-submit-photos-err");
   const photoInput = document.getElementById("f-photos");
   const photoList = document.getElementById("f-photos-list");
   const photoError = document.getElementById("f-photos-err");
@@ -42,6 +44,7 @@ document.addEventListener("DOMContentLoaded", () => {
     [form.elements.problem, document.getElementById("f-problem-err")],
     [form.elements.phone, document.getElementById("f-phone-err")],
   ];
+  const textFields = [...required.map(([field]) => field), form.elements.place];
 
   function check(field, error) {
     const empty = field.value.trim() === "";
@@ -59,16 +62,21 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   function setSubmit(state) {
-    submit.disabled = state === "sending";
+    const sending = state === "sending";
+    submit.disabled = sending;
+    textFields.forEach((field) => { field.readOnly = sending; });
+    photoInput.disabled = sending || photos.length >= MAX_PHOTOS;
+    photoList.querySelectorAll("button").forEach((button) => { button.disabled = sending; });
     submitTick.hidden = state !== "sent";
     submitLabel.textContent =
-      state === "sending" ? "Отправляю…" : state === "sent" ? "Заявка отправлена" : "Отправить заявку";
+      state === "sending" ? "Отправка…" : state === "sent" ? "Заявка отправлена" : "Отправить заявку";
   }
 
   // Any change after a successful send means a new request.
   form.addEventListener("input", () => {
     if (!submitTick.hidden) setSubmit("idle");
     submitError.hidden = true;
+    submitPhotosError.hidden = true;
   });
 
   function renderPhotos() {
@@ -100,7 +108,10 @@ document.addEventListener("DOMContentLoaded", () => {
   photoInput.addEventListener("change", () => {
     const rejected = [];
     for (const file of photoInput.files) {
-      if (photos.length >= MAX_PHOTOS) break;
+      if (photos.length >= MAX_PHOTOS) {
+        rejected.push("Можно прикрепить до 10 фото");
+        break;
+      }
       if (!PHOTO_TYPES.includes(file.type)) rejected.push(`${file.name}: только PNG или JPG`);
       else if (file.size > MAX_PHOTO_BYTES) rejected.push(`${file.name}: больше 10 МБ`);
       else photos.push({ file, url: URL.createObjectURL(file) });
@@ -113,6 +124,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (submit.disabled) return;
     const results = required.map(([field, error]) => check(field, error));
     if (results.includes(false)) {
       required[results.indexOf(false)][0].focus();
@@ -124,19 +136,22 @@ document.addEventListener("DOMContentLoaded", () => {
 
     setSubmit("sending");
     submitError.hidden = true;
+    submitPhotosError.hidden = true;
     try {
-      const response = await fetch(form.action, {
+      const response = await fetch(formEndpoint, {
         method: "POST",
         body: data,
-        signal: AbortSignal.timeout(60000),
+        signal: AbortSignal.timeout(180000),
       });
       const result = await response.json();
-      if (!response.ok || !result.ok) throw new Error(result.error || response.status);
+      if (!response.ok || result?.ok !== true) throw new Error("Request not confirmed");
       form.reset();
       photos.forEach((photo) => URL.revokeObjectURL(photo.url));
       photos = [];
       renderPhotos();
       setSubmit("sent");
+      submitPhotosError.hidden = result.photos_delivered !== false;
+      photoError.hidden = true;
     } catch {
       setSubmit("idle");
       submitError.hidden = false;
