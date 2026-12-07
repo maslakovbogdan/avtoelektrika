@@ -1,4 +1,5 @@
-import {createHeroScatter} from "./hero-scatter.js?v=a6caa07fe8";
+import {createHeroCloud} from "./hero-cloud.js?v=d416eac3dc";
+import {createHeroScatter} from "./hero-scatter.js?v=9c26599d4b";
 import {advanceIndustryMorph, buildIndustryMorph} from "./industry-morph.js?v=f291821682";
 import "./catalog-displays-mining.js?v=eb6d0f1839";
 
@@ -160,52 +161,6 @@ function project(mesh, view, width, height, stepX, stepY, mode) {
   return particles;
 }
 
-// razbivaem siluet na polosy
-function orderByBands(particles, bands) {
-  particles.sort((a,b) => a.y-b.y || a.x-b.x);
-  for (let band=0; band<bands; band++) {
-    const start=Math.floor(band*particles.length/bands);
-    const end=Math.floor((band+1)*particles.length/bands);
-    const row=particles.slice(start,end).sort((a,b) => a.x-b.x || a.y-b.y);
-    for (let i=0; i<row.length; i++) particles[start+i]=row[i];
-  }
-}
-
-function carryScatter(from,to) {
-  to.dx=from.dx;
-  to.dy=from.dy;
-  to.scatterVX=from.scatterVX;
-  to.scatterVY=from.scatterVY;
-}
-
-function matchClouds(source,target) {
-  const bands=Math.max(1, Math.round(Math.sqrt(Math.min(source.length,target.length))/2));
-  orderByBands(source,bands);
-  orderByBands(target,bands);
-  const count=Math.max(source.length,target.length);
-  const particles=[], paths=[];
-  for(let i=0;i<count;i++) {
-    const a=source[Math.floor(i*source.length/count)];
-    const b=target[Math.floor(i*target.length/count)];
-    const p={...a};
-    particles.push(p);
-    paths.push({a,b,p});
-  }
-  return {particles,paths,target};
-}
-
-function moveCloud(morph, fraction) {
-  const t=fraction*fraction*(3-2*fraction);
-  const bend=.16*Math.sin(Math.PI*t);
-  for(const {a,b,p} of morph.paths) {
-    const x=b.x-a.x, y=b.y-a.y;
-    p.x=a.x+x*t-y*bend;
-    p.y=a.y+y*t+x*bend;
-    if (a.z!==undefined) p.z=a.z+(b.z-a.z)*t;
-    p.value=a.value+(b.value-a.value)*t;
-  }
-}
-
 function makeFlickBurst(particles, flick, height) {
   let nearest, best=Infinity;
   for (const p of particles) {
@@ -286,7 +241,7 @@ function createGlyphGrid(width,height,stepX,stepY) {
 
 const fadeSteps=12;
 
-function atlas(font, dpr, withFades) {
+export function createGlyphAtlas(font, dpr, withFades) {
   const canvas=document.createElement("canvas"), alphabet=[...new Set(glyphs.join(""))].join("");
   const tile=Math.ceil(font*1.42*dpr);
   canvas.width=tile*alphabet.length; canvas.height=tile*16;
@@ -310,6 +265,23 @@ function atlas(font, dpr, withFades) {
   return {canvas:fades,tile,columns};
 }
 
+export function drawGlyphs(ctx,sheet,particles,elapsed,font,dpr,left=0,top=0) {
+  const {tile,columns}=sheet;
+  for(const p of particles) {
+    const opacity=p.opacity ?? 1;
+    const fade=opacity>=1 ? 0 : Math.floor((1-opacity)*fadeSteps+(p.seed&255)/256);
+    if (fade>=fadeSteps) continue;
+    const band=Math.min(glyphs.length-1,Math.floor(p.value*glyphs.length));
+    const set=columns[band], tick=Math.floor(elapsed*(1.6+(p.seed%13)*.14)+(p.seed%103)/103);
+    const col=set[((p.seed>>>8)+tick)%set.length];
+    const row=fade*16+clamp(Math.round((p.value-.09)*16),0,15);
+    const x=p.dx ? p.x+Math.round(p.dx/(font*.67))*font*.67 : p.x;
+    const y=p.dy ? p.y+Math.round(p.dy/(font*.97))*font*.97 : p.y;
+    ctx.drawImage(sheet.canvas,col*tile,row*tile,tile,tile,
+      Math.round((left+x)*dpr-tile/2),Math.round((top+y)*dpr-tile/2),tile,tile);
+  }
+}
+
 export function mountSurface(canvas, {mode="catalog", onRevolution, anchor=canvas}={}) {
   const ctx=canvas.getContext("2d");
   if(!ctx) return null;
@@ -320,15 +292,16 @@ export function mountSurface(canvas, {mode="catalog", onRevolution, anchor=canva
   const turnSpeed=industry ? .24 : .10; // radians per second
   let mesh, frame=0, visible=true, dirty=true, last=0, drag, resumeAt=0, cloud=[], sheet, field;
   let previousWidth=0, previousHeight=0, ratio=0, elapsed=0, scattering=false;
-  let sequence=[], index=0, onModelChange, sequenceTime=0, morph=null, transitionTime=0;
+  let sequence=[], index=0, onModelChange, morph=null, transitionTime=0;
   let transitionSource=null;
   let composeGlyphs;
   let turnProgress=0, pendingFlick=null;
   let request=0;
-  const period=4, duration=1.05;
+  const duration=1.05;
+  const sequenceCloud=hero ? createHeroCloud() : null;
   const dialog=hero ? document.getElementById("industry-detail") : null;
   dialog?.addEventListener("toggle",()=>{last=0;schedule();});
-  let positionChanged=false;
+  let positionChanged=false, newHero=false;
   function canPaint() {
     return (visible || (hero && scattering)) && !dialog?.open && !document.hidden;
   }
@@ -365,7 +338,7 @@ export function mountSurface(canvas, {mode="catalog", onRevolution, anchor=canva
     if(!mesh || !canPaint()) { last=0; return; }
     const activeDelta=last ? (time-last)/1000 : 0;
     const dt=Math.min(activeDelta,.065);
-    const interval = scattering || drag || morph ? .015 : hero ? .048 : .032;
+    const interval = scattering || drag || morph || sequenceCloud?.moving ? .015 : hero ? .048 : .032;
     if(last && dt<interval && !dirty && !positionChanged) {schedule();return;}
     last=time;
     positionChanged=false;
@@ -379,7 +352,7 @@ export function mountSurface(canvas, {mode="catalog", onRevolution, anchor=canva
     const resized=w!==previousWidth || h!==previousHeight || dpr!==ratio;
     if(resized) {
       previousWidth=w;previousHeight=h;ratio=dpr;
-      sheet=atlas(font,dpr,industry);dirty=true;
+      sheet=createGlyphAtlas(font,dpr,industry);dirty=true;
       if (industry) composeGlyphs=createGlyphGrid(w,h,font*.67,font*.97);
     }
     if(!motion.matches) elapsed+=dt;
@@ -400,38 +373,25 @@ export function mountSurface(canvas, {mode="catalog", onRevolution, anchor=canva
         else cloud=target;
       } else if(!industry || !morph || resized || motion.matches) {
         cloud=sample(mesh);
-        if(hero && morph) morph=matchClouds(cloud,sample(assemble(sequence[(index+1)%sequence.length])));
+        if(hero) {
+          sequenceCloud.show(cloud,!newHero);
+          field?.resetInput();
+          newHero=false;
+        }
         else if(industry) morph=null;
       }
       transitionSource=null;
       pendingFlick=null;
       dirty=false;
     }
-    if(visible && sequence.length>1 && !motion.matches) {
-      sequenceTime+=activeDelta;
-      if(!morph && sequenceTime>=period) {
-        sequenceTime%=period;
-        const next=sequence[(index+1)%sequence.length];
-        morph=matchClouds(cloud,sample(assemble(next)));
-        transitionTime=sequenceTime;
-        onModelChange?.(next);
-      } else if(morph) transitionTime+=activeDelta;
-    }
     if(industry && morph) transitionTime+=dt;
     if(morph) {
       if(transitionTime>=duration || motion.matches) {
-        if(industry) cloud=sample(mesh);
-        else {
-          for(const {p,b} of morph.paths) carryScatter(p,b);
-          cloud=morph.target;
-          index=(index+1)%sequence.length;
-          mesh=assemble(sequence[index]);
-        }
+        cloud=sample(mesh);
         morph=null;
       } else {
         const fraction=transitionTime/duration;
-        if(industry) advanceIndustryMorph(morph,fraction);
-        else moveCloud(morph,fraction);
+        advanceIndustryMorph(morph,fraction);
         cloud=morph.particles;
         if(industry) {
           reorientCloud(cloud,morph.view,view,w,h);
@@ -457,28 +417,25 @@ export function mountSurface(canvas, {mode="catalog", onRevolution, anchor=canva
       }
     }
     if(industry) Object.assign(drawnView,view);
-    scattering=field?.update(dt,cloud) ?? false;
+    if(hero) {
+      cloud=sequenceCloud.advance(dt,motion.matches);
+      scattering=field?.update(dt,cloud) ?? false;
+      if(sequenceCloud.unlock(font)) field?.resetInput();
+      if(visible && sequence.length>1 && sequenceCloud.ready) {
+        index=(index+1)%sequence.length;
+        const next=sequence[index];
+        mesh=assemble(next);
+        sequenceCloud.change(sample(mesh),motion.matches);
+        cloud=sequenceCloud.particles;
+        onModelChange?.(next);
+        field?.resetInput();
+      }
+    }
     ctx.clearRect(0,0,canvas.width,canvas.height);
     if(hero && !visible && !scattering) return;
     const origin=hero ? anchor.getBoundingClientRect() : null;
-    drawGlyphs(cloud,font,dpr,origin?.left ?? 0,origin?.top ?? 0);
-    if(!motion.matches || scattering) schedule();
-  }
-  function drawGlyphs(particles,font,dpr,left=0,top=0) {
-    const {tile,columns}=sheet;
-    for(const p of particles) {
-      const opacity=p.opacity ?? 1;
-      const fade=opacity>=1 ? 0 : Math.floor((1-opacity)*fadeSteps+(p.seed&255)/256);
-      if (fade>=fadeSteps) continue;
-      const band=Math.min(glyphs.length-1,Math.floor(p.value*glyphs.length));
-      const set=columns[band], tick=Math.floor(elapsed*(1.6+(p.seed%13)*.14)+(p.seed%103)/103);
-      const col=set[((p.seed>>>8)+tick)%set.length];
-      const row=fade*16+clamp(Math.round((p.value-.09)*16),0,15);
-      const x=p.dx ? p.x+Math.round(p.dx/(font*.67))*font*.67 : p.x;
-      const y=p.dy ? p.y+Math.round(p.dy/(font*.97))*font*.97 : p.y;
-      ctx.drawImage(sheet.canvas,col*tile,row*tile,tile,tile,
-        Math.round((left+x)*dpr-tile/2),Math.round((top+y)*dpr-tile/2),tile,tile);
-    }
+    drawGlyphs(ctx,sheet,cloud,elapsed,font,dpr,origin?.left ?? 0,origin?.top ?? 0);
+    if(!motion.matches || scattering || sequenceCloud?.locked) schedule();
   }
   const resize=new ResizeObserver(()=>{positionChanged=true;schedule();});
   resize.observe(canvas);
@@ -537,11 +494,12 @@ export function mountSurface(canvas, {mode="catalog", onRevolution, anchor=canva
       if(industry && mesh===assemble(item)) return;
       transitionSource=industry && mesh ? cloud : null;
       pendingFlick=flick;
-      sequence=[];index=0;sequenceTime=0;morph=null;onModelChange=null;
+      sequence=[];index=0;morph=null;onModelChange=null;
       transitionTime=0;
       if(!industry || !mesh) {view.yaw=-.52;view.pitch=.25;}
       mesh=assemble(item);
-      if(hero) field??=createHeroScatter(anchor,()=>{scattering=true;schedule();},canPaint);
+      if(hero) newHero=true;
+      if(hero) field??=createHeroScatter(anchor,()=>{scattering=true;schedule();},canPaint,{local:false,onTouch:sequenceCloud.touch});
       if(!industry || !transitionSource?.length) {
         last=0;
         resumeAt=industry ? 0 : performance.now()+1800;

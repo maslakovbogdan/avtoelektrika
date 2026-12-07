@@ -42,7 +42,7 @@
   async function showHeroModels() {
     const canvas = plate.querySelector("canvas");
     const [{ mountSurface }, { heroModels }] = await Promise.all([
-      import("./mining-surface.js?v=6eda26a99f"),
+      import("./mining-surface.js?v=853f70abf0"),
       import("./hero-equipment.js?v=0dbcce031d")
     ]);
     const renderer = mountSurface(canvas, { mode: "scatter", anchor: plate });

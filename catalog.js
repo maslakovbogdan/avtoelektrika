@@ -15,6 +15,7 @@
   let selection = [];
   let slide = 0;
   let renderer, loading;
+  let instrumentDemo;
 
   function display(index, transition) {
     slide = ((index % selection.length) + selection.length) % selection.length;
@@ -42,7 +43,7 @@
     card.className = "brand-card";
     card.dataset.brand = key;
     card.setAttribute("aria-controls", stage.id);
-    card.innerHTML = '<span class="brand-card-mark" aria-hidden="true"></span><span class="brand-card-name"></span>';
+    card.innerHTML = '<span class="brand-card-mark" aria-hidden="true"><span class="brand-mark-glow"></span></span><span class="brand-card-name"></span>';
     card.querySelector(".brand-card-name").textContent = brand;
     card.addEventListener("click", () => {
       if (brand !== selection[0]?.brand) selectBrand(brand);
@@ -61,12 +62,18 @@
 
   window.showIndustryCatalog = async key => {
     if (key !== "mining") return;
+    instrumentDemo ??= import("./instrument-demo.js?v=2f76191737")
+      .then(({mountInstrumentDemo}) => mountInstrumentDemo(dialog.querySelector(".instrument-surface")))
+      .catch(error => {
+        instrumentDemo = null;
+        console.warn("FINTEC: не удалось загрузить приборы", error);
+      });
     dialog.classList.add("mining-open");
     if (selection.length) display(slide);
     else selectBrand("Epec");
     if (renderer) return;
     loading ??= Promise.all([
-      import("./mining-surface.js?v=6eda26a99f"),
+      import("./mining-surface.js?v=853f70abf0"),
       import("./catalog-owen.js?v=ee839743ca"),
       import("./catalog-rockwell.js?v=7db10586ca"),
       import("./catalog-emikon.js?v=489da5965f")

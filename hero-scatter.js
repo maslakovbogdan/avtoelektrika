@@ -3,8 +3,9 @@ const MAX_STROKES_PER_FRAME = 16;
 const MOTION_QUERY = '(prefers-reduced-motion: reduce)';
 
 // sled myshi v pikseljah
-export function createHeroScatter(inputElement, requestFrame = () => {}, canInteract = () => true) {
+export function createHeroScatter(inputElement, requestFrame = () => {}, canInteract = () => true, { local = false, onTouch } = {}) {
     const reducedMotion = window.matchMedia(MOTION_QUERY);
+    const inputTarget = local ? inputElement : window;
     const strokes = [];
     let previousPointer;
     let active = false;
@@ -33,12 +34,20 @@ export function createHeroScatter(inputElement, requestFrame = () => {}, canInte
             clearStroke();
             return;
         }
-        if (reducedMotion.matches || (event.pointerType !== 'mouse' && event.pointerType !== 'pen')) {
+        const touchDrag = event.pointerType === 'touch' && event.buttons !== 0;
+        if (event.isPrimary === false || (!touchDrag && event.pointerType !== 'mouse' && event.pointerType !== 'pen')) {
             clearPointer();
             return;
         }
 
         const bounds = inputElement.getBoundingClientRect();
+        if (!bounds.width || !bounds.height) return;
+        if (local && (event.clientX < bounds.left ||
+            event.clientX > bounds.left + bounds.width || event.clientY < bounds.top ||
+            event.clientY > bounds.top + bounds.height)) {
+            clearStroke();
+            return;
+        }
         const pointer = {
             x: event.clientX - bounds.left,
             y: event.clientY - bounds.top,
@@ -47,15 +56,16 @@ export function createHeroScatter(inputElement, requestFrame = () => {}, canInte
             left: bounds.left,
             top: bounds.top
         };
-        const start = previousPointer;
+        const last = previousPointer;
         previousPointer = pointer;
-        if (!start || start.id !== pointer.id ||
-            Math.abs(start.left - pointer.left) > 1 || Math.abs(start.top - pointer.top) > 1) return;
+        const continuous = last && last.id === pointer.id &&
+            Math.abs(last.left - pointer.left) <= 1 && Math.abs(last.top - pointer.top) <= 1;
+        const start = continuous ? last : pointer;
 
         const dx = pointer.x - start.x;
         const dy = pointer.y - start.y;
         const length = Math.hypot(dx, dy);
-        if (length < 1) return;
+        if (continuous && length < .001) return;
 
         const elapsed = Math.max(8, pointer.time - start.time);
         const speed = length * 1000 / elapsed;
@@ -78,18 +88,7 @@ export function createHeroScatter(inputElement, requestFrame = () => {}, canInte
 
     function update(dt, particles) {
         if (disposed || (!active && !strokes.length)) return false;
-        if (reducedMotion.matches) {
-            for (const particle of particles) {
-                particle.dx = 0;
-                particle.dy = 0;
-                particle.scatterVX = 0;
-                particle.scatterVY = 0;
-            }
-            strokes.length = 0;
-            active = false;
-            return false;
-        }
-
+        const reduced = reducedMotion.matches;
         const step = Math.min(Math.max(0, dt), 0.05);
         const decay = Math.exp(-RETURN_RATE * step);
         active = false;
@@ -102,6 +101,7 @@ export function createHeroScatter(inputElement, requestFrame = () => {}, canInte
                 let strongest = 0;
                 let pushX = 0;
                 let pushY = 0;
+                let touched = false;
 
                 // govno1
                 for (const stroke of strokes) {
@@ -110,13 +110,15 @@ export function createHeroScatter(inputElement, requestFrame = () => {}, canInte
                         y < Math.min(stroke.y, stroke.y + stroke.dy) - stroke.radius ||
                         y > Math.max(stroke.y, stroke.y + stroke.dy) + stroke.radius) continue;
 
-                    const along = ((x - stroke.x) * stroke.dx + (y - stroke.y) * stroke.dy) / (stroke.length * stroke.length);
+                    const along = stroke.length ? ((x - stroke.x) * stroke.dx + (y - stroke.y) * stroke.dy) / (stroke.length * stroke.length) : 0;
                     const closest = Math.max(0, Math.min(1, along));
                     const distanceX = x - stroke.x - closest * stroke.dx;
                     const distanceY = y - stroke.y - closest * stroke.dy;
                     const distanceSquared = distanceX * distanceX + distanceY * distanceY;
                     if (distanceSquared >= stroke.radius * stroke.radius) continue;
 
+                    touched = true;
+                    if (reduced || !stroke.length) continue;
                     const distance = Math.sqrt(distanceSquared);
                     const falloff = 1 - distance / stroke.radius;
                     const strength = stroke.impulse * falloff * falloff;
@@ -129,6 +131,7 @@ export function createHeroScatter(inputElement, requestFrame = () => {}, canInte
                     pushY = strength * variation * (stroke.dy / stroke.length * 0.84 + distanceY * radialScale * 0.48);
                 }
 
+                if (touched) onTouch?.(particle);
                 const pushSquared = pushX * pushX + pushY * pushY;
                 if (pushSquared > 0) {
                     const remaining = Math.max(0, 1 - (vx * pushX + vy * pushY) / pushSquared);
@@ -137,6 +140,10 @@ export function createHeroScatter(inputElement, requestFrame = () => {}, canInte
                 }
             }
 
+            if (reduced) {
+                particle.dx = particle.dy = particle.scatterVX = particle.scatterVY = 0;
+                continue;
+            }
             if (!vx && !vy && !particle.dx && !particle.dy) continue;
 
             const springX = vx + RETURN_RATE * particle.dx;
@@ -158,22 +165,36 @@ export function createHeroScatter(inputElement, requestFrame = () => {}, canInte
         return active;
     }
 
-    window.addEventListener('pointermove', onPointerMove, { passive: true, capture: true });
-    window.addEventListener('pointerout', onWindowExit);
-    window.addEventListener('pointercancel', clearPointer);
+    function onDown(event) {
+        clearPointer();
+        onPointerMove(event);
+    }
+    function onUp(event) {
+        if (event.pointerType === 'touch') clearPointer();
+    }
+    inputTarget.addEventListener('pointerdown', onDown, { passive: true });
+    inputTarget.addEventListener('pointerup', onUp);
+    if (local) inputTarget.addEventListener('pointerleave', clearPointer);
+    inputTarget.addEventListener('pointermove', onPointerMove, { passive: true, capture: true });
+    if (!local) window.addEventListener('pointerout', onWindowExit);
+    inputTarget.addEventListener('pointercancel', local ? clearStroke : clearPointer);
     window.addEventListener('blur', clearStroke);
     window.addEventListener('scroll', clearStroke, { passive: true, capture: true });
     reducedMotion.addEventListener('change', onMotionChange);
 
     return {
         update,
+        resetInput: clearStroke,
         dispose() {
             disposed = true;
             clearPointer();
             strokes.length = 0;
-            window.removeEventListener('pointermove', onPointerMove, true);
+            inputTarget.removeEventListener('pointerdown', onDown);
+            inputTarget.removeEventListener('pointerup', onUp);
+            if (local) inputTarget.removeEventListener('pointerleave', clearPointer);
+            inputTarget.removeEventListener('pointermove', onPointerMove, true);
             window.removeEventListener('pointerout', onWindowExit);
-            window.removeEventListener('pointercancel', clearPointer);
+            inputTarget.removeEventListener('pointercancel', local ? clearStroke : clearPointer);
             window.removeEventListener('blur', clearStroke);
             window.removeEventListener('scroll', clearStroke, true);
             reducedMotion.removeEventListener('change', onMotionChange);

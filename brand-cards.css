@@ -7,7 +7,6 @@
   --mx: 52%;
   --my: 45%;
   --brand-light: #adbed4;
-  --brand-deep: #36445f;
   display: grid;
   grid-template-rows: 1fr auto;
   align-items: center;
@@ -40,20 +39,42 @@
   transition: opacity .24s;
 }
 .brand-card::before {
-  background: radial-gradient(ellipse 64% 105% at var(--mx) var(--my), color-mix(in srgb, var(--brand-light) 46%, #232626), color-mix(in srgb, var(--brand-deep) 48%, #202324) 45%, transparent 92%);
+  background: radial-gradient(ellipse 64% 105% at var(--mx) var(--my), color-mix(in srgb, var(--brand-light) 9%, transparent), transparent 92%);
 }
 .brand-card::after {
-  opacity: .34;
+  opacity: .13;
   background: var(--pattern) right 3px center / auto 94% no-repeat;
   mask-image: linear-gradient(90deg, transparent 50%, #0003 62%, #000 82%);
 }
 .brand-card-mark {
+  position: relative;
   display: block;
   width: var(--mark-width, 88px);
   max-width: 100%;
   height: 25px;
+  pointer-events: none;
+}
+.brand-card-mark::before {
+  content: "";
+  position: absolute;
+  inset: 0;
   background: currentColor;
+  opacity: var(--rest-opacity, 1);
+  transition: opacity .2s ease-out;
   mask: var(--mark) left center / contain no-repeat;
+}
+.brand-mark-glow {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  filter: drop-shadow(0 0 1px color-mix(in srgb, var(--brand-light) 85%, white)) drop-shadow(0 0 5px color-mix(in srgb, var(--brand-light) 68%, transparent));
+  transition: opacity .2s ease-out;
+}
+.brand-mark-glow::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--mark) left center / contain no-repeat;
 }
 .brand-card-country { display: none; }
 .brand-card-name {
@@ -62,15 +83,23 @@
   line-height: 1.22;
   overflow-wrap: anywhere;
 }
-.brand-card:is([aria-pressed=true],[aria-current=true]) { border-color: #b7bab9; }
-.brand-card:is([aria-pressed=true],[aria-current=true]) .brand-card-name { text-decoration: underline; text-underline-offset: .26em; }
-.brand-card:is(:focus-visible,:active)::before { opacity: .58; }
-.brand-card:is(:focus-visible,:active)::after { opacity: .88; }
+.brand-card:is(:focus-visible,:active,[aria-pressed=true]) { --rest-opacity: 0; }
+.brand-card:is(:focus-visible,:active,[aria-pressed=true])::before { opacity: .58; }
+.brand-card:is(:focus-visible,:active,[aria-pressed=true])::after { opacity: .20; }
+.brand-card:is(:focus-visible,:active,[aria-pressed=true]) .brand-mark-glow { opacity: 1; }
 .brand-card:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 @media (hover: hover) {
-  .brand-card:hover { border-color: color-mix(in srgb, var(--brand-light) 42%, #525555); }
+  .brand-card:hover { --rest-opacity: 0; border-color: color-mix(in srgb, var(--brand-light) 18%, #414343); }
   .brand-card:hover::before { opacity: .58; }
-  .brand-card:hover::after { opacity: .88; }
+  .brand-card:hover::after { opacity: .20; }
+  .brand-card:hover .brand-mark-glow { opacity: 1; }
+}
+.brand-card[aria-pressed=true] {
+  border-color: color-mix(in srgb, var(--brand-light) 24%, #494b4b);
+}
+.brand-card[aria-pressed=true] .brand-card-name {
+  text-decoration: underline;
+  text-underline-offset: .26em;
 }
 @media (max-width: 680px) {
   .brand-card { min-height: 53px; padding: 5px 9px; gap: 2px; }
@@ -78,25 +107,25 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .brand-card { transform: none; }
-  .brand-card, .brand-card::before, .brand-card::after { transition: none; }
+  .brand-card, .brand-card::before, .brand-card::after, .brand-mark-glow { transition: none; }
 }
 @media (forced-colors: active) {
-  .brand-card-mark { background: ButtonText; forced-color-adjust: none; }
+  .brand-card-mark::before { opacity: 1; background: ButtonText; forced-color-adjust: none; }
+  .brand-mark-glow { display: none; }
+  .brand-card[aria-pressed=true] { border-color: Highlight; }
   .brand-card:focus-visible { outline-color: Highlight; }
 }
 
 .brand-card[data-brand="epec"] {
   --pattern: url("img/software/foil-hilbert.webp");
   --brand-light: #5dc0ff;
-  --brand-deep: #104f85;
   --mark-width: 80px;
-  --mark: url("img/brands/mark-epec.png");
+  --mark: url("img/brands/color-epec.png");
 }
 
 .brand-card[data-brand="metso"] {
   --pattern: url("img/brands/foil-cube-lattice.svg");
-  --brand-light: #ff994a;
-  --brand-deep: #90441b;
+  --brand-light: #c4c7c7;
   --mark-width: 80px;
   --mark: url("img/brands/mark-metso.png");
 }
@@ -104,7 +133,6 @@
 .brand-card[data-brand="tana"] {
   --pattern: url("img/software/foil-relief.webp");
   --brand-light: #ff9845;
-  --brand-deep: #923b0d;
   --mark-width: 78px;
   --mark: url("img/brands/mark-tana.svg");
 }
@@ -112,31 +140,27 @@
 .brand-card[data-brand="siemens"] {
   --pattern: url("img/brands/foil-spirograph.svg");
   --brand-light: #45e0d1;
-  --brand-deep: #06615f;
   --mark-width: 106px;
   --mark: url("img/brands/mark-siemens.png");
 }
 
 .brand-card[data-brand="reglab"] {
   --pattern: url("img/software/foil-koch.webp");
-  --brand-light: #49e0ac;
-  --brand-deep: #006c50;
-  --mark-width: 40px;
-  --mark: url("img/brands/mark-reglab.png");
+  --brand-light: #00b17b;
+  --mark-width: 26px;
+  --mark: url("img/brands/color-reglab.svg");
 }
 
 .brand-card[data-brand="allen-bradley"] {
   --pattern: url("img/brands/foil-square-spiral.svg");
-  --brand-light: #ff776b;
-  --brand-deep: #8d2225;
+  --brand-light: #6a9ed7;
   --mark-width: 122px;
-  --mark: url("img/brands/mark-allen-bradley.png");
+  --mark: url("img/brands/color-allen-bradley.png");
 }
 
 .brand-card[data-brand="owen"] {
   --pattern: url("img/brands/foil-phyllotaxis.svg");
   --brand-light: #34c7ba;
-  --brand-deep: #7d302e;
   --mark-width: 92px;
   --mark: url("img/brands/mark-owen.svg");
 }
@@ -144,9 +168,19 @@
 .brand-card[data-brand="emicon"] {
   --pattern: url("img/software/foil-pythagoras.webp");
   --brand-light: #60bdf0;
-  --brand-deep: #0b507f;
   --mark-width: 50px;
-  --mark: url("img/brands/mark-emicon.png");
+  --mark: url("img/brands/color-emicon.svg");
+}
+
+.brand-card[data-brand="emicon"] .brand-card-mark::before {
+  background: var(--mark) left center / contain no-repeat;
+  mask: none;
+  filter: grayscale(1);
+}
+
+.brand-card[data-brand="siemens"] .brand-mark-glow::before {
+  background: #009999;
+  mask: var(--mark) left center / contain no-repeat;
 }
 
 .utility-grid {
@@ -156,29 +190,32 @@
   max-width: 42.5rem;
 }
 .utility-panel {
-  grid-column: 3;
+  grid-column: 2 / span 2;
   grid-row: 1 / span 2;
-  display: grid;
-  align-content: center;
-  padding: clamp(5px, 1vw, 16px);
-  color: #d3d5d4;
-  font-size: clamp(.8rem, 1.05vw, 1rem);
-  line-height: 1.4;
-  text-align: center;
-  text-wrap: balance;
-  hyphens: auto;
-  overflow-wrap: anywhere;
+  position: relative;
+  overflow: hidden;
   border: 1px solid #303232;
   border-radius: 9px;
   background: #141516;
+}
+.instrument-surface {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: pan-y pinch-zoom;
 }
 .utility-card {
   --mx: 50%;
   --my: 50%;
   position: relative;
   display: grid;
+  grid-column: 1;
+  grid-template-rows: minmax(0, 1fr) auto;
   place-items: center;
   aspect-ratio: 1;
+  padding: 8px 5px;
   isolation: isolate;
   overflow: hidden;
   color: #eeefee;
@@ -193,22 +230,10 @@
   --glow: #eb3728;
   --fractal: url("img/software/foil-relief.webp");
 }
-.utility-card[data-software="step7"] {
-  --ink-art: url("img/software/step7-color.png");
-  --glow: #89fbfc;
+.utility-card[data-software="pcan-view"] {
+  --ink-art: url("img/software/pcan-view.webp");
+  --glow: #ff9a43;
   --fractal: url("img/software/foil-hilbert.webp");
-}
-.utility-card[data-software="astra"] {
-  --ink-art: url("img/software/astra-ide.png");
-  --ink-filter: brightness(1.55) saturate(1.35);
-  --glow: #478ac7;
-  --fractal: url("img/software/foil-koch.webp");
-}
-.utility-card[data-software="studio5000"] {
-  --ink-art: url("img/software/studio5000.png");
-  --ink-filter: sepia(1) saturate(4) hue-rotate(166deg);
-  --glow: #0077d7;
-  --fractal: url("img/software/foil-pythagoras.webp");
 }
 .utility-card::before {
   content: "";
@@ -229,11 +254,11 @@
 }
 .utility-emblem {
   position: relative;
-  width: 49%;
-  height: 49%;
+  width: 56%;
+  height: 78%;
   pointer-events: none;
 }
-.utility-card[data-software="astra"] .utility-emblem { width: 37%; height: 37%; }
+.utility-card[data-software="pcan-view"] .utility-emblem { max-width: 55px; }
 .utility-logo {
   display: block;
   width: 100%;
@@ -253,13 +278,9 @@
   position: absolute;
   inset: 0;
   background: var(--ink-art) center / contain no-repeat;
-  filter: var(--ink-filter, none);
   mask-image: radial-gradient(ellipse 80% 83% at var(--mx) var(--my), #000 18%, #000e 46%, transparent 96%);
 }
 .utility-name {
-  position: absolute;
-  inset-inline: 8px;
-  bottom: 7%;
   text-align: center;
   font-size: clamp(.78rem, 1.05vw, .97rem);
   font-weight: 580;
@@ -268,12 +289,15 @@
 }
 .utility-card:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 @media (max-width: 520px) {
-  .utility-grid { gap: 5px; }
-  .utility-card { grid-template-rows: 1fr auto; padding: 7px 3px 6px; }
+  .utility-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .utility-panel {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    aspect-ratio: 4 / 3;
+  }
+  .utility-card { grid-column: auto; aspect-ratio: 3 / 2; }
   .utility-card::after { top: 4px; right: 5px; font-size: .72rem; }
-  .utility-card .utility-emblem { width: 64%; height: 100%; max-height: 40px; }
-  .utility-card[data-software="astra"] .utility-emblem { width: 46%; height: 100%; }
-  .utility-name { position: static; font-size: .72rem; line-height: 1.12; }
+  .utility-name { font-size: .75rem; }
 }
 .utility-card:is(:focus-visible, :active) .utility-glow { opacity: 1; }
 @media (hover: hover) {
