@@ -161,23 +161,45 @@ function project(mesh, view, width, height, stepX, stepY, mode) {
   return particles;
 }
 
+function boundaryFlick(trail, event, fraction, bounds) {
+  const prev=trail[trail.length-1];
+  const x=prev.x+(event.clientX-prev.x)*fraction;
+  const y=prev.y+(event.clientY-prev.y)*fraction;
+  const time=prev.time+(event.timeStamp-prev.time)*fraction;
+  const cutoff=time-65;
+  let older=prev, newer={x,y,time};
+  for(let i=trail.length-1;i>=0;i--) {
+    older=trail[i];
+    if(older.time<=cutoff || i===0) break;
+    newer=older;
+  }
+  const t=clamp((cutoff-older.time)/Math.max(.001,newer.time-older.time),0,1);
+  const dx=x-(older.x+(newer.x-older.x)*t), dy=y-(older.y+(newer.y-older.y)*t);
+  const ms=time-Math.max(cutoff,older.time), distance=Math.hypot(dx,dy);
+  if(ms<5 || Math.abs(dx)*1000/ms<480) return null;
+  const ux=dx/distance, uy=dy/distance, length=Math.min(distance,52);
+  return {x:x-bounds.left,y:y-bounds.top,x0:x-bounds.left-ux*length,y0:y-bounds.top-uy*length,
+    ux,uy,speed:distance*1000/ms};
+}
+
 function makeFlickBurst(particles, flick, height) {
-  let nearest, best=Infinity;
-  for (const p of particles) {
-    const distance=(p.x-flick.x)**2+(p.y-flick.y)**2;
-    if(distance<best) {best=distance; nearest=p;}
-  }
-  const radius=clamp(height*.23,50,118);
-  const reach=clamp(height*.52,115,245)*clamp((flick.speed-380)/850,0,1);
+  const dx=flick.x-flick.x0, dy=flick.y-flick.y0, length2=dx*dx+dy*dy;
+  const radius=clamp(height*.095,20,48), contact=clamp(height*.016,5,8);
+  const reach=clamp(height*.72,115,300)*clamp((flick.speed-360)/650,.18,1);
+  let touched=false;
   const moves=[];
-  for (const p of particles) {
-    const distance=Math.hypot(p.x-nearest.x,p.y-nearest.y);
-    if(distance>=radius) continue;
-    const strength=reach*(1-distance/radius)**1.5;
-    const spread=((p.seed%101)/100-.5)*.32;
-    moves.push({p, dx:strength*(flick.ux-spread*flick.uy), dy:strength*(flick.uy+spread*flick.ux)});
+  for(const p of particles) {
+    if((p.opacity ?? 1)<.1) continue;
+    const t=clamp(((p.x-flick.x0)*dx+(p.y-flick.y0)*dy)/Math.max(.001,length2),0,1);
+    const distance=Math.hypot(p.x-flick.x0-t*dx,p.y-flick.y0-t*dy);
+    if(distance>radius) continue;
+    if(distance<=contact) touched=true;
+    const noise=(p.seed%101)/100, spread=(noise-.5)*.51;
+    const strength=reach*(1-distance/radius)**.82*(.82+.30*noise);
+    moves.push({p,dx:strength*(flick.ux-spread*flick.uy),dy:strength*(flick.uy+spread*flick.ux),
+      delay:.055*((p.seed>>>7)%31)/30, decay:2.2+noise});
   }
-  return moves;
+  return touched ? moves : [];
 }
 
 function reorientCloud(particles, from, to, w, h) {
@@ -318,17 +340,11 @@ export function mountSurface(canvas, {mode="catalog", onRevolution, anchor=canva
     if(!turns) return;
     turnProgress-=turns*fullTurn;
 
-    let flick=null;
-    if(event && !motion.matches) {
-      const dx=event.clientX-drag.x, dy=event.clientY-drag.y;
-      const ms=Math.max(1,event.timeStamp-drag.time);
-      if(Math.abs(dx)*1000/ms>480) {
-        const bounds=canvas.getBoundingClientRect();
-        const atBoundary=1-turnProgress/delta;
-        const length=Math.hypot(dx,dy);
-        flick={x:drag.x+dx*atBoundary-bounds.left, y:drag.y+dy*atBoundary-bounds.top,
-          ux:dx/length, uy:dy/length, speed:length*1000/ms};
-      }
+    const flick=event && !motion.matches
+      ? boundaryFlick(drag.trail,event,1-turnProgress/delta,canvas.getBoundingClientRect()) : null;
+    if(flick) {
+      flick.source=cloud.map(p=>({...p}));
+      flick.view={...drawnView};
     }
     onRevolution?.(turns,flick);
   }
@@ -361,14 +377,14 @@ export function mountSurface(canvas, {mode="catalog", onRevolution, anchor=canva
     const sample=(current,pose=view)=>project(current,pose,w,h,font*.67,font*.97,mode);
     if(dirty) {
       if(transitionSource?.length && !resized && !motion.matches) {
-        const startView={...drawnView};
+        const startView=pendingFlick?.view ?? {...drawnView};
         const arrivalView={...view,yaw:view.yaw+(turning ? duration*turnSpeed : 0)};
         const target=sample(mesh,arrivalView);
         reorientCloud(target,arrivalView,startView,w,h);
         morph=target.length ? buildIndustryMorph(transitionSource,target,w,h) : null;
         if(morph) {
           morph.view=startView;
-          morph.flick=pendingFlick;
+          if(pendingFlick) morph.burst=makeFlickBurst(morph.particles,pendingFlick,h);
         }
         else cloud=target;
       } else if(!industry || !morph || resized || motion.matches) {
@@ -394,15 +410,15 @@ export function mountSurface(canvas, {mode="catalog", onRevolution, anchor=canva
         advanceIndustryMorph(morph,fraction);
         cloud=morph.particles;
         if(industry) {
-          reorientCloud(cloud,morph.view,view,w,h);
-          if(morph.flick) {
-            morph.burst=makeFlickBurst(cloud,morph.flick,h);
-            morph.flick=null;
-          }
           if(morph.burst) {
-            const pulse=6.75*fraction*(1-fraction)**2;
-            for(const {p,dx,dy} of morph.burst) {p.x+=dx*pulse; p.y+=dy*pulse;}
+            for(const {p,dx,dy,delay,decay} of morph.burst) {
+              const t=clamp((fraction-delay)/(1-delay),0,1), peak=1/(1+decay);
+              const pulse=t*(1-t)**decay/(peak*(1-peak)**decay);
+              p.x+=dx*pulse;
+              p.y+=dy*pulse;
+            }
           }
+          reorientCloud(cloud,morph.view,view,w,h);
           let mix=0;
           if(fraction>.76) {
             const t=(fraction-.76)/.24;
@@ -454,14 +470,27 @@ export function mountSurface(canvas, {mode="catalog", onRevolution, anchor=canva
   if(!hero) {
     canvas.addEventListener("pointerdown",e=>{
       if(!e.isPrimary || e.button!==0) return;
-      drag={id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp};canvas.setPointerCapture(e.pointerId);
+      drag={id:e.pointerId,x:e.clientX,y:e.clientY,time:e.timeStamp};
+      if(industry) drag.trail=[{x:drag.x,y:drag.y,time:drag.time}];
+      canvas.setPointerCapture(e.pointerId);
     });
     canvas.addEventListener("pointermove",e=>{
       if(drag?.id!==e.pointerId) return;
       const sensitivity=industry ? Math.max(.009, fullTurn/Math.max(240,canvas.clientWidth*.86)) : .009;
-      view.pitch=clamp(view.pitch+(e.clientY-drag.y)*.009,-1.35,1.35);
-      rotateYaw((e.clientX-drag.x)*sensitivity,e);
-      drag.x=e.clientX;drag.y=e.clientY;drag.time=e.timeStamp;schedule();
+      const samples=industry ? (e.getCoalescedEvents?.() ?? []) : [];
+      function move(point) {
+        view.pitch=clamp(view.pitch+(point.clientY-drag.y)*.009,-1.35,1.35);
+        rotateYaw((point.clientX-drag.x)*sensitivity,point);
+        drag.x=point.clientX;drag.y=point.clientY;drag.time=point.timeStamp;
+        if(industry) {
+          drag.trail.push({x:drag.x,y:drag.y,time:drag.time});
+          while(drag.trail.length>2 && drag.trail[1].time<drag.time-65) drag.trail.shift();
+        }
+      }
+      for(const point of samples) move(point);
+      const lastSample=samples[samples.length-1];
+      if(!lastSample || lastSample.timeStamp!==e.timeStamp || lastSample.clientX!==e.clientX || lastSample.clientY!==e.clientY) move(e);
+      schedule();
     });
     canvas.addEventListener("lostpointercapture",()=>{drag=null;resumeAt=performance.now()+1400;schedule();});
     canvas.addEventListener("keydown",e=>{
@@ -492,7 +521,7 @@ export function mountSurface(canvas, {mode="catalog", onRevolution, anchor=canva
         return;
       }
       if(industry && mesh===assemble(item)) return;
-      transitionSource=industry && mesh ? cloud : null;
+      transitionSource=industry && mesh ? (flick?.source ?? cloud) : null;
       pendingFlick=flick;
       sequence=[];index=0;morph=null;onModelChange=null;
       transitionTime=0;

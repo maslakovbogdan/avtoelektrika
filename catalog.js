@@ -73,7 +73,7 @@
     else selectBrand("Epec");
     if (renderer) return;
     loading ??= Promise.all([
-      import("./mining-surface.js?v=853f70abf0"),
+      import("./mining-surface.js?v=f56dc69d21"),
       import("./catalog-owen.js?v=ee839743ca"),
       import("./catalog-rockwell.js?v=7db10586ca"),
       import("./catalog-emikon.js?v=489da5965f")
